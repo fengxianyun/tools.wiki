@@ -1,0 +1,251 @@
+# coding: utf-8
+'''
+Created on 2017年8月25日
+
+@author: 10226475
+'''
+from ftplib import FTP
+from LOG import Log
+from DirOperation import twoDirs
+import os
+import traceback
+import paramiko
+import requests
+from stat import S_ISDIR
+
+
+class TransFile(object):
+    
+    def __init__(self, log=None):
+        self.connect = None
+        if log:
+            self.log = log
+        else:
+            self.log = Log('download_log')
+    
+    def ftpOpen(self, host, port, username, password):
+        self.log.info("尝试打开FTP")
+        self.connect = FTP()
+        try:
+            self.connect.connect(host, int(port))
+        except:
+            self.log.error("主机或端口错误")
+            self.log.error(traceback.format_exc())
+            return False
+        try:
+            self.connect.login(username, password)
+        except:
+            self.log.error("用户名或密码错误")
+            self.log.error(traceback.format_exc())
+            return False
+        self.log.info("FTP打开成功")
+        return True
+        
+    def ftpFileUpload(self, local_path, remote_path, file_name, callback=None):
+        bufsize = 1024
+        local_path = os.path.join(local_path, file_name)
+        remote_path = remote_path + '/' + file_name
+        self.log.info('开始使用ftp上传文件：\nfrom {} \n to {}'.format(local_path, remote_path))
+        try:
+            fp = open(local_path, 'rb')
+        except:
+            self.log.error("上传文件打开失败")
+            self.log.error(traceback.format_exc())
+            return False
+        try:
+            self.connect.storbinary('STOR ' + remote_path, fp, bufsize, callback=callback)
+        except:
+            self.log.error("上传失败")
+            self.log.error(traceback.format_exc())
+            fp.close()
+            return False
+        fp.close()
+        self.log.info('上传成功')
+        return True
+        
+    def ftpFileDownload(self, remote_path, local_path, file_name, callback=None):
+        bufsize = 1024
+        local_path = os.path.join(local_path, file_name)
+        remote_path = remote_path + '/' + file_name
+        size = self.connect.size(remote_path)
+        fp = open(local_path, 'wb')
+        self.log.info('开始使用ftp下载文件：\nfrom {} \n to {}'.format(remote_path, local_path))
+        
+        def write(data):
+            fp.write(data)
+            if callback:
+                callback(data, size)
+
+        try:
+            self.connect.retrbinary('RETR ' + remote_path, write, bufsize)
+        except:
+            self.log.error("下载失败")
+            self.log.error(traceback.format_exc())
+            fp.close()
+            return False
+        fp.close()
+        self.log.info('下载成功')
+        return True
+    
+    def ftpDirUpload(self, local_path, remote_path):
+        '''
+        !未测试
+        '''
+        self.connect.mkd(remote_path)
+        
+        def dirFunction(start, end):
+            return self.connect.mkd(end)
+        
+        def endPathJoinFunction(parent, child):
+            return parent + '/' + child
+        twoDirs(local_path, remote_path, dirFunction, self.ftpFileUpload, endPathJoinFunction=endPathJoinFunction)
+    
+    def ftpDirDownload(self, local_path, remote_path, **para):
+        if not os.path.exists(local_path):
+            os.makedirs(local_path)
+            
+        def dirFunction(start, end):
+            if not os.path.exists(end):
+                os.mkdir(end)
+
+        def startPathFunction(dirname):
+            dir_res = []
+            self.connect.dir(dirname, dir_res.append)
+            files = [f.split(None, 8)[-1] for f in dir_res if f.startswith('-')]
+            dirs = [f.split(None, 8)[-1] for f in dir_res if f.startswith('d')]
+            return (dirname, dirs, files)
+
+        twoDirs(remote_path, local_path, dirFunction, self.ftpFileDownload, startPathFunction, file_function_para=para)
+    
+    def ftpClose(self):
+        self.connect.close()
+    
+    def sftpOpen(self, host, port, username, password):
+        self.log.info("尝试打开SFTP")
+        try:
+            self.connect = paramiko.Transport((host, int(port)))
+        except:
+            self.log.error("主机或端口错误")
+            self.log.error(traceback.format_exc())
+            return False
+        try:
+            self.connect.connect(username=username, password=password)
+        except:
+            self.log.error("用户名或密码错误")
+            self.log.error(traceback.format_exc())
+            return False
+        self.log.info("SFTP打开成功")
+        return True
+        
+    def sftpFileUpload(self, local_path, remote_path, file_name, callback=None):
+        sftp = paramiko.SFTPClient.from_transport(self.connect)
+        local_path = os.path.join(local_path, file_name)
+        remote_path = remote_path + '/' + file_name
+        self.log.info('开始使用sftp上传文件：\nfrom {} \n to {}'.format(local_path, remote_path))
+        try:
+            sftp.put(local_path, remote_path, callback=callback)
+        except:
+            self.log.error('文件上传失败')
+            self.log.error(traceback.format_exc())
+            return False
+        self.log.info('文件上传成功')
+        return True
+    
+    def sftpFileDownload(self, remote_path, local_path, file_name, callback=None):
+        sftp = paramiko.SFTPClient.from_transport(self.connect)
+        local_path = os.path.join(local_path, file_name)
+        remote_path = remote_path + '/' + file_name
+        self.log.info('开始使用sftp下载文件：\nfrom {} \n to {}'.format(remote_path, local_path))
+        try:
+            sftp.get(remote_path, local_path, callback)
+        except:
+            self.log.error('文件下载失败')
+            self.log.error(traceback.format_exc())
+            return False
+        self.log.info('文件下载成功')
+        return True
+    
+    def sftpDirUpload(self, local_path, remote_path):
+        sftp = paramiko.SFTPClient.from_transport(self.connect)
+        try:
+            sftp.mkdir(remote_path)
+        except:
+            pass
+        
+        def dirFunction(start, end):
+            sftp.mkdir(end)
+            
+        def endPathJoinFunction(parent, child):
+            return parent + '/' + child
+    
+        twoDirs(local_path, remote_path, dirFunction, self.sftpFileUpload, endPathJoinFunction=endPathJoinFunction)
+    
+    def sftpDirDownload(self, local_path, remote_path):
+        sftp = paramiko.SFTPClient.from_transport(self.connect)
+        if not os.path.exists(local_path):
+            os.mkdir(local_path)
+            
+        def dirFunction(start, end):
+            if not os.path.exists(end):
+                os.mkdir(end)
+
+        def startPathFunction(dirname):
+            files = []
+            dirs = []
+            content = sftp.listdir_attr(dirname)
+            for x in content:
+                if S_ISDIR(x.st_mode):
+                    dirs.append(x.filename)
+                else:
+                    files.append(x.filename)
+            return (dirname, dirs, files)
+        
+        def startPathJoinFunction(parent, dir_name):
+            return parent + '/' + dir_name
+
+        twoDirs(remote_path, local_path, dirFunction, self.sftpFileDownload, startPathFunction, startPathJoinFunction)
+
+    def sftpClose(self):
+        self.log.info('关闭sftp连接')
+        self.connect.close()
+        
+    def httpGet(self, local_path, remote_path, file_name, headers=None, para={}, callback=None):
+        if not headers:
+            headers = {
+                'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+                'Accept-Encoding': 'gzip, deflate, sdch',
+                'Accept-Language': 'zh-CN,zh;q=0.8',
+                'Cache-Control': 'max-age=0',
+                'User-Agent': 'Mozilla/5.0 (Windows NT 6.1; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/49.0.2623.75 Safari/537.36'
+            }
+        local_path = os.path.join(local_path, file_name)
+        remote_path = remote_path + '/' + file_name
+        self.log.info('开始使用get下载文件：\nfrom {} \n to {}'.format(remote_path, local_path))
+        try:
+            r = requests.get(remote_path, headers=headers, stream=True, params=para)
+            try:
+                size = int(r.headers['content-length'])
+            except:
+                size = None
+            length = 0
+            with open(local_path, 'wb') as fd:
+                for chunk in r.iter_content(8 * 1024):
+                    fd.write(chunk)
+                    length += 8192
+                    if size and callback:
+                        callback(max(size, length), length)
+                    
+        except:
+            self.log.error('文件下载失败')
+            self.log.error(traceback.format_exc())
+            return False
+        self.log.info('文件下载成功')
+        return True
+            
+
+if __name__ == '__main__':
+    download = TransFile()
+    download.sftpOpen('10.43.41.152', '22', 'root', 'cloud')
+    download.sftpDirUpload('G:/download/dirdownload', '/home/zwc/uploadtest')
+#     download.sftpDirDownload('G:/download/dirdownload', '/home/zwc')
+    download.sftpClose()
