@@ -1,0 +1,60 @@
+# coding: utf-8
+'''
+Created on 2017年8月30日
+
+@author: 10226475
+'''
+import os
+import shutil
+
+
+def splitDirsAndFiles(root_dir):
+    dirs = []
+    files = []
+    for lists in os.listdir(root_dir):
+        path = os.path.join(root_dir, lists)
+        if os.path.isdir(path):
+            dirs.append(lists)
+        else:
+            files.append(lists)
+    return root_dir, dirs, files
+
+
+def singleDir(maindir, fileFunction, dirFunction, pathFunction=os.walk, pathJoinFunction=os.path.join):
+
+    for parent, dirnames, filenames in pathFunction(maindir):
+        for dirname in dirnames:
+            dirFunction(pathJoinFunction(parent, dirname))
+            singleDir(pathJoinFunction(parent, dirname), fileFunction, dirFunction, pathFunction, pathJoinFunction)
+        for filename in filenames:
+            fileFunction(pathJoinFunction(parent, filename))
+
+
+def twoDirs(start_path, end_path, dirFunction, fileFunction, startPathFunction=splitDirsAndFiles,
+            startPathJoinFunction=os.path.join, endPathJoinFunction=os.path.join, file_function_para=None,
+            dir_function_para=None):
+
+    parent, dirnames, filenames = startPathFunction(start_path)
+    for dirname in dirnames:
+        temp_start_path = startPathJoinFunction(parent, dirname)
+        temp_end_path = endPathJoinFunction(end_path, dirname)
+        if dir_function_para:
+            dirFunction(temp_start_path, temp_end_path, **dir_function_para)
+        else:
+            dirFunction(temp_start_path, temp_end_path)
+        twoDirs(temp_start_path, temp_end_path, dirFunction, fileFunction, startPathFunction, startPathJoinFunction, endPathJoinFunction, file_function_para, dir_function_para)
+    for filename in filenames:
+        if file_function_para:
+            fileFunction(start_path, end_path, filename, **file_function_para)
+        else:
+            fileFunction(start_path, end_path, filename)
+
+
+def Copy2(src, dec):
+    def dirFunction(start, end):
+        if not os.path.exists(end):
+            os.mkdir(end)
+        
+    def fileFunction(start, end, name):
+        shutil.copyfile(os.path.join(start, name), os.path.join(end, name))
+    twoDirs(src, dec, dirFunction, fileFunction)
